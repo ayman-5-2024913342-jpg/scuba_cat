@@ -3,7 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Webcam Cat Overlay</title>
+    <title>AI Multi-Cat Spawner</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/holistic/holistic.js"></script>
     <style>
         body, html {
             margin: 0; padding: 0;
@@ -13,26 +16,22 @@
             display: flex; flex-direction: column;
         }
 
-        /* Container for the video and cats */
         .video-container {
             position: relative;
             flex-grow: 1;
             width: 100vw;
-            height: 85vh; 
+            height: 100vh;
             overflow: hidden;
         }
 
-        /* Canvas covers the background, mirrored */
         canvas {
             position: absolute;
             top: 50%; left: 50%;
             transform: translate(-50%, -50%);
             min-width: 100%; min-height: 100%;
-            width: auto; height: auto;
             z-index: 1;
         }
 
-        /* Large cats in a straight line */
         .spawned-cat {
             position: absolute;
             width: 180px; 
@@ -40,40 +39,28 @@
             z-index: 2;
             pointer-events: none;
             object-fit: contain;
-            transform: translateX(-50%); /* Centers the cat horizontally on its X-coord */
+            transform: translateX(-50%);
         }
 
-        .controls {
-            height: 15vh;
-            display: flex; align-items: center; justify-content: center;
-            background: #111; z-index: 10;
+        #status {
+            position: absolute;
+            top: 20px; left: 20px;
+            color: #38bdf8; background: rgba(15, 23, 42, 0.8);
+            padding: 12px 20px; border-radius: 8px;
+            z-index: 10; font-family: sans-serif;
+            font-weight: bold; border: 1px solid #38bdf8;
         }
 
-        button {
-            padding: 20px 50px;
-            font-size: 1.4rem;
-            border-radius: 50px;
-            border: none;
-            background: #f1c40f;
-            color: #000;
-            font-weight: bold;
-            cursor: pointer;
-            box-shadow: 0 5px 20px rgba(0,0,0,0.5);
-        }
-
-        button:active { transform: scale(0.95); }
         video { display: none; }
     </style>
 </head>
 <body>
 
+    <div id="status">Loading AI Engine...</div>
+
     <div class="video-container" id="container">
         <canvas id="outputCanvas"></canvas>
         <video id="webcam" autoplay playsinline muted></video>
-    </div>
-
-    <div class="controls">
-        <button id="spawnBtn">SPAWN CATS!</button>
     </div>
 
     <script>
@@ -81,92 +68,127 @@
         const canvas = document.getElementById('outputCanvas');
         const ctx = canvas.getContext('2d');
         const container = document.getElementById('container');
-        const spawnBtn = document.getElementById('spawnBtn');
+        const statusDiv = document.getElementById('status');
         
-        // Setup Audio
         const catSound = new Audio('/static/cat.mp3');
-        let audioUnlocked = false;
+        let model = null;
+        let canSpawn = true;
 
-        // --- WEBCAM START LOGIC (UNTOUCHED) ---
-        async function start() {
+        // 1. MATCH TRAINER LANDMARK PROCESSING
+        // Wrist (0) to Middle MCP (9) scaling for distance invariance
+        function normalize(lm) {
+            const w = lm[0], mcp = lm[9];
+            const scale = Math.sqrt((mcp.x - w.x) ** 2 + (mcp.y - w.y) ** 2 + (mcp.z - w.z) ** 2) || 1;
+            const out = [];
+            for (let i = 0; i < 21; i++) {
+                out.push((lm[i].x - w.x) / scale);
+                out.push((lm[i].y - w.y) / scale);
+                out.push((lm[i].z - w.z) / scale);
+            }
+            return out;
+        }
+
+        // 2. LOAD THE SAVED MODEL FROM STATIC FOLDER
+        async function loadModel() {
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({ 
-                    video: { facingMode: "user" } // Specifically target front cam if possible
-                });
-                video.srcObject = stream;
-                video.onloadedmetadata = () => {
-                    video.play();
-                    canvas.width = video.videoWidth || 640;
-                    canvas.height = video.videoHeight || 480;
-                    draw();
-                };
-            } catch (err) {
-                alert("Camera error: " + err);
+                // Looks for gesture-model.json and gesture-model.weights.bin in /static
+                model = await tf.loadLayersModel('/static/gesture-data.json');
+                statusDiv.innerText = "AI Ready! Show BOTH hands.";
+            } catch (e) {
+                statusDiv.innerText = "Error: model files not found in /static";
+                console.error(e);
             }
         }
 
-        function draw() {
-            if (video.readyState < 2) {
-                requestAnimationFrame(draw);
-                return;
-            }
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            ctx.save();
+        // 3. MEDIAPIPE HOLISTIC SETUP
+        const holistic = new Holistic({
+            locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic/${f}`
+        });
+
+        holistic.setOptions({ modelComplexity: 1, smoothLandmarks: true });
+
+        holistic.onResults(res => {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
             
-            // Mirroring logic
+            // Draw Mirrored Background
+            ctx.save();
             ctx.translate(canvas.width, 0);
             ctx.scale(-1, 1);
-            
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            ctx.drawImage(res.image, 0, 0, canvas.width, canvas.height);
             ctx.restore();
-            requestAnimationFrame(draw);
-        }
-        // --- END WEBCAM LOGIC ---
 
-        spawnBtn.addEventListener('click', () => {
-            // MOBILE AUDIO UNLOCK:
-            // Browsers need the sound to be played once by a user click
-            if (!audioUnlocked) {
-                catSound.play().then(() => {
-                    catSound.pause();
-                    catSound.currentTime = 0;
-                    audioUnlocked = true;
-                    executeSpawn(); // Run spawn after unlocking
-                }).catch(e => {
-                    console.log("Audio unlock failed, trying direct spawn...", e);
-                    executeSpawn();
+            // Perform Inference if BOTH hands are visible
+            if (model && res.rightHandLandmarks && res.leftHandLandmarks) {
+                const inputData = [...normalize(res.rightHandLandmarks), ...normalize(res.leftHandLandmarks)];
+                
+                tf.tidy(() => {
+                    const inputTensor = tf.tensor2d([inputData]);
+                    const prediction = model.predict(inputTensor);
+                    const probability = prediction.dataSync()[0]; // probability of label '1'
+
+                    // Threshold: 95% certainty to trigger spawn
+                    if (probability > 0.95 && canSpawn) {
+                        spawnCats();
+                        canSpawn = false;
+                        // Cool-down to prevent rapid-fire spawning
+                        setTimeout(() => { canSpawn = true; }, 1800);
+                    }
                 });
-            } else {
-                executeSpawn();
             }
         });
 
-        function executeSpawn() {
+        // 4. START CAMERA & AI LOOP
+        async function start() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+                video.srcObject = stream;
+                
+                const camera = new Camera(video, {
+                    onFrame: async () => {
+                        await holistic.send({ image: video });
+                    },
+                    width: 640, height: 480
+                });
+                camera.start();
+                loadModel();
+            } catch (err) {
+                statusDiv.innerText = "Camera Access Denied";
+            }
+        }
+
+        // 5. CAT SPAWNING LOGIC (3 Aligned Bottom Cats)
+        function spawnCats() {
             // Remove previous cats
             const existing = document.querySelectorAll('.spawned-cat');
             existing.forEach(c => c.remove());
 
             const width = container.clientWidth;
             const height = container.clientHeight;
-
-            // 3 specific horizontal points
             const xPositions = [width * 0.25, width * 0.50, width * 0.75];
-            const yPos = height - 200; // Straight horizontal line near bottom
+            const yPos = height - 200;
 
             xPositions.forEach(x => {
-                // Create the Image
                 const img = document.createElement('img');
-                img.src = '/static/cat.gif?' + Math.random(); // Force GIF restart
+                img.src = '/static/cat.gif?' + Math.random(); // Force gif restart
                 img.className = 'spawned-cat';
                 img.style.left = x + 'px';
                 img.style.top = yPos + 'px';
                 container.appendChild(img);
 
-                // Play the sound instance
-                const soundInstance = catSound.cloneNode();
-                soundInstance.play().catch(e => console.error("Sound play blocked:", e));
+                // Play sound for each cat
+                const s = catSound.cloneNode();
+                s.play().catch(e => console.log("Audio requires one tap on screen first."));
             });
         }
+
+        // Mobile Audio Unlock (User must tap screen once)
+        window.addEventListener('click', () => {
+            catSound.play().then(() => {
+                catSound.pause();
+                catSound.currentTime = 0;
+            }).catch(()=>{});
+        }, { once: true });
 
         start();
     </script>

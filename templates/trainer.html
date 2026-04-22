@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hand Gesture Trainer</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; display: flex; justify-content: center; padding: 20px; }
+        .container { max-width: 800px; width: 100%; text-align: center; }
+        h1 { margin-bottom: 5px; color: #38bdf8; }
+        .subtitle { color: #94a3b8; margin-bottom: 30px; }
+        
+        .steps { display: flex; justify-content: space-around; margin-bottom: 30px; }
+        .step { display: flex; flex-direction: column; align-items: center; opacity: 0.6; }
+        .step-num { background: #38bdf8; color: #0f172a; width: 30px; height: 30px; border-radius: 50%; line-height: 30px; font-weight: bold; margin-bottom: 5px; }
+        
+        .video-wrap { position: relative; width: 640px; height: 480px; background: #000; margin: 0 auto 20px; border-radius: 12px; overflow: hidden; border: 4px solid #1e293b; }
+        #video { width: 100%; height: 100%; transform: scaleX(-1); object-fit: cover; }
+        #canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 2; }
+        
+        .recording-badge { position: absolute; top: 20px; right: 20px; background: rgba(239, 44, 44, 0.9); color: white; padding: 8px 15px; border-radius: 20px; font-weight: bold; display: none; z-index: 10; }
+        .recording-badge.active { display: block; animation: blink 1s infinite; }
+        @keyframes blink { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+
+        .section { background: #1e293b; padding: 20px; border-radius: 12px; margin-bottom: 20px; }
+        .section-title { font-weight: bold; text-transform: uppercase; font-size: 0.8rem; letter-spacing: 1px; color: #94a3b8; margin-bottom: 15px; text-align: left; }
+        
+        .rec-row, .util-row { display: flex; gap: 10px; justify-content: center; }
+        button { padding: 12px 20px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; transition: 0.2s; }
+        .rec-btn { background: #334155; color: white; flex: 1; }
+        .rec-btn:hover { background: #475569; }
+        .key { background: rgba(0,0,0,0.3); padding: 2px 6px; border-radius: 4px; font-size: 0.8rem; margin-left: 5px; }
+        
+        .sample-counts { margin-top: 15px; color: #38bdf8; font-family: monospace; }
+        .train-btn { background: #22c55e; color: white; width: 100%; font-size: 1.1rem; }
+        .train-btn:disabled { background: #64748b; cursor: not-allowed; }
+        
+        .conf-bar-wrap { display: flex; align-items: center; gap: 10px; margin-bottom: 15px; }
+        .conf-bar { flex-grow: 1; height: 12px; background: #334155; border-radius: 6px; overflow: hidden; }
+        .conf-fill { width: 0%; height: 100%; background: #22c55e; transition: width 0.1s; }
+        
+        .danger { background: #ef4444; color: white; }
+        .util-btn { background: #334155; color: white; font-size: 0.8rem; }
+        .status { color: #94a3b8; font-size: 0.9rem; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Hand Gesture Trainer</h1>
+    <p class="subtitle">Record samples, train the model, then test the model and export</p>
+
+    <div class="steps">
+        <div class="step"><div class="step-num">1</div><div class="step-label">Record</div></div>
+        <div class="step"><div class="step-num">2</div><div class="step-label">Train</div></div>
+        <div class="step"><div class="step-num">3</div><div class="step-label">Export</div></div>
+    </div>
+
+    <div class="video-wrap">
+        <video id="video" autoplay playsinline></video>
+        <canvas id="canvas"></canvas>
+        <div id="rec-badge" class="recording-badge">● REC</div>
+    </div>
+
+    <div class="section">
+        <div class="section-title">Collect Samples</div>
+        <div class="rec-row">
+            <button id="btn-rec-clone" class="rec-btn">Record Clone Sign <span class="key">1</span></button>
+            <button id="btn-rec-other" class="rec-btn">Record Other Poses <span class="key">2</span></button>
+        </div>
+        <div class="sample-counts">
+            Clone sign: <span id="count-clone">0</span> &nbsp;·&nbsp; Other: <span id="count-other">0</span>
+        </div>
+    </div>
+
+    <div class="section">
+        <div class="section-title">Train & Test</div>
+        <div class="conf-bar-wrap">
+            <div class="conf-bar"><div id="conf-fill" class="conf-fill"></div></div>
+            <span id="conf-label" class="conf-label">0%</span>
+        </div>
+        <button id="btn-train" class="train-btn">Train Model</button>
+        <p id="train-status" class="status">Collect at least 50 samples per class, then train.</p>
+    </div>
+
+    <div class="section">
+        <div class="section-title">Data & Model</div>
+        <div class="util-row">
+            <button id="btn-export-data" class="util-btn">Export JSON</button>
+            <button id="btn-import-data" class="util-btn">Import Data</button>
+            <button id="btn-save-model" class="util-btn">Save Model</button>
+            <button id="btn-clear-data" class="util-btn danger">Clear All</button>
+        </div>
+        <input type="file" id="import-data-input" accept=".json" hidden>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/holistic/holistic.js"></script>
+
+<script>
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const statusEl = document.getElementById("train-status");
+    const badge = document.getElementById("rec-badge");
+
+    let samples = { clone_sign: [], not_sign: [] };
+    let recording = null;
+    let model = null;
+    let countdownTimer = null;
+    let recordTimer = null;
+
+    // ----------------------
+    // MediaPipe Setup
+    // ----------------------
+    const holistic = new Holistic({
+        locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic/${f}`
+    });
+    holistic.setOptions({ modelComplexity: 1, smoothLandmarks: true });
+
+    holistic.onResults(res => {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Draw Mirror Feed
+        ctx.save();
+        ctx.scale(-1, 1);
+        ctx.drawImage(video, -canvas.width, 0, canvas.width, canvas.height);
+        ctx.restore();
+
+        // Draw skeletons
+        if (res.rightHandLandmarks) drawHand(res.rightHandLandmarks);
+        if (res.leftHandLandmarks) drawHand(res.leftHandLandmarks);
+
+        // Data Capture
+        if (recording && res.rightHandLandmarks && res.leftHandLandmarks) {
+            samples[recording].push(extract(res.rightHandLandmarks, res.leftHandLandmarks));
+            document.getElementById("count-clone").textContent = samples.clone_sign.length;
+            document.getElementById("count-other").textContent = samples.not_sign.length;
+        }
+
+        // Live Inference
+        if (model && res.rightHandLandmarks && res.leftHandLandmarks) {
+            tf.tidy(() => {
+                const input = tf.tensor2d([extract(res.rightHandLandmarks, res.leftHandLandmarks)]);
+                const prob = model.predict(input).dataSync()[0];
+                updateConf(prob);
+            });
+        }
+    });
+
+    const cam = new Camera(video, {
+        onFrame: async () => await holistic.send({ image: video }),
+        width: 640, height: 480
+    });
+    cam.start();
+
+    // ----------------------
+    // Landmark Processing
+    // ----------------------
+    function normalize(lm) {
+        const w = lm[0], mcp = lm[9];
+        const scale = Math.sqrt((mcp.x - w.x)**2 + (mcp.y - w.y)**2 + (mcp.z - w.z)**2) || 1;
+        const out = [];
+        for (let i = 0; i < 21; i++) {
+            out.push((lm[i].x - w.x) / scale);
+            out.push((lm[i].y - w.y) / scale);
+            out.push((lm[i].z - w.z) / scale);
+        }
+        return out;
+    }
+
+    function extract(right, left) {
+        return [...normalize(right), ...normalize(left)];
+    }
+
+    // ----------------------
+    // Hand Drawing
+    // ----------------------
+    function drawHand(lm) {
+        ctx.strokeStyle = "#22c55e";
+        ctx.lineWidth = 3;
+        const fingers = [[0,1,2,3,4],[0,5,6,7,8],[0,9,10,11,12],[0,13,14,15,16],[0,17,18,19,20]];
+        fingers.forEach(f => {
+            ctx.beginPath();
+            f.forEach((i, idx) => {
+                const x = canvas.width - (lm[i].x * canvas.width);
+                const y = lm[i].y * canvas.height;
+                idx === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+        });
+    }
+
+    // ----------------------
+    // Recording Logic
+    // ----------------------
+    function startCountdown(label) {
+        cancelRecording();
+        let rem = 3;
+        badge.classList.add("active");
+        badge.textContent = `READY in ${rem}...`;
+        
+        countdownTimer = setInterval(() => {
+            rem--;
+            if (rem > 0) {
+                badge.textContent = `READY in ${rem}...`;
+            } else {
+                clearInterval(countdownTimer);
+                startRec(label);
+            }
+        }, 1000);
+    }
+
+    function startRec(label) {
+        recording = label;
+        let rem = 4;
+        badge.textContent = `● REC ${rem}s`;
+        
+        recordTimer = setInterval(() => {
+            rem--;
+            if (rem > 0) badge.textContent = `● REC ${rem}s`;
+            else stopRec();
+        }, 1000);
+    }
+
+    function stopRec() {
+        recording = null;
+        clearInterval(recordTimer);
+        badge.classList.remove("active");
+        statusEl.textContent = "Recording saved! Train or collect more.";
+    }
+
+    function cancelRecording() {
+        clearInterval(countdownTimer);
+        clearInterval(recordTimer);
+        recording = null;
+        badge.classList.remove("active");
+    }
+
+    // UI Listeners
+    document.getElementById("btn-rec-clone").onclick = () => startCountdown("clone_sign");
+    document.getElementById("btn-rec-other").onclick = () => startCountdown("not_sign");
+
+    document.getElementById("btn-train").onclick = async () => {
+        if (samples.clone_sign.length < 5 || samples.not_sign.length < 5) return alert("Need more data!");
+        
+        const xs = [], ys = [];
+        samples.clone_sign.forEach(s => { xs.push(s); ys.push(1); });
+        samples.not_sign.forEach(s => { xs.push(s); ys.push(0); });
+
+        const xT = tf.tensor2d(xs);
+        const yT = tf.tensor1d(ys);
+
+        if (model) model.dispose();
+        model = tf.sequential();
+        model.add(tf.layers.dense({ inputShape: [126], units: 64, activation: "relu" }));
+        model.add(tf.layers.dropout({ rate: 0.3 }));
+        model.add(tf.layers.dense({ units: 32, activation: "relu" }));
+        model.add(tf.layers.dense({ units: 1, activation: "sigmoid" }));
+        model.compile({ optimizer: "adam", loss: "binaryCrossentropy", metrics: ["accuracy"] });
+
+        statusEl.textContent = "Training AI...";
+        await model.fit(xT, yT, { epochs: 50, batchSize: 16, callbacks: {
+            onEpochEnd: (ep, logs) => statusEl.textContent = `Training: ${(logs.acc*100).toFixed(1)}%`
+        }});
+        statusEl.textContent = "Model trained! Move your hands to test.";
+        xT.dispose(); yT.dispose();
+    };
+
+    function updateConf(prob) {
+        document.getElementById("conf-fill").style.width = `${(prob * 100)}%`;
+        document.getElementById("conf-label").textContent = `${(prob * 100).toFixed(0)}%`;
+    }
+
+    document.getElementById("btn-save-model").onclick = async () => {
+        if (!model) return alert("Train first!");
+        await model.save("downloads://gesture-model");
+    };
+
+    document.getElementById("btn-export-data").onclick = () => {
+        const blob = new Blob([JSON.stringify(samples)], {type: "application/json"});
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "gesture-data.json";
+        a.click();
+    };
+
+    document.getElementById("btn-clear-data").onclick = () => {
+        samples = { clone_sign: [], not_sign: [] };
+        document.getElementById("count-clone").textContent = "0";
+        document.getElementById("count-other").textContent = "0";
+    };
+</script>
+</body>
+</html>
