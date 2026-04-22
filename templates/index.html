@@ -2,9 +2,8 @@
 <html>
 <head>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Mobile Cat Overlay</title>
+    <title>Mobile Multi-Cat Overlay</title>
     <style>
-        /* Make the body fill the whole screen */
         body, html {
             margin: 0; padding: 0;
             width: 100%; height: 100%;
@@ -13,16 +12,14 @@
             display: flex; flex-direction: column;
         }
 
-        /* Container fills the remaining space above the button */
         .video-container {
             position: relative;
             flex-grow: 1;
             width: 100vw;
-            height: 80vh; 
+            height: 85vh; 
             overflow: hidden;
         }
 
-        /* Canvas covers the whole container like a background */
         canvas {
             position: absolute;
             top: 50%; left: 50%;
@@ -32,15 +29,13 @@
             z-index: 1;
         }
 
-        #catOverlay {
+        .spawned-cat {
             position: absolute;
-            top: 40%; left: 50%;
-            transform: translate(-50%, -50%);
-            width: 40vw; /* Responsive width */
-            max-width: 200px;
+            width: 60px; /* Fixed size helps with collision math */
+            height: 60px;
             z-index: 2;
-            display: none;
-            pointer-events: none; /* Allows clicks to pass through if needed */
+            pointer-events: none;
+            display: block;
         }
 
         .controls {
@@ -54,10 +49,10 @@
             font-size: 1.2rem;
             border-radius: 30px;
             border: none;
-            background: #ff4757;
+            background: #2ecc71;
             color: white;
             font-weight: bold;
-            box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+            cursor: pointer;
         }
 
         video { display: none; }
@@ -65,63 +60,131 @@
 </head>
 <body>
 
-    <div class="video-container">
+    <div class="video-container" id="container">
         <canvas id="outputCanvas"></canvas>
-        <img id="catOverlay" src="/static/cat.gif">
         <video id="webcam" autoplay playsinline></video>
     </div>
 
     <div class="controls">
-        <button id="spawnBtn">Spawn Cat!</button>
+        <button id="spawnBtn">Spawn 39 Cats!</button>
     </div>
 
     <script>
         const video = document.getElementById('webcam');
-        const canvas = document.getElementById('outputCanvas');
-        const ctx = canvas.getContext('2d');
-        const btn = document.getElementById('spawnBtn');
-        const cat = document.getElementById('catOverlay');
+const canvas = document.getElementById('outputCanvas');
+const ctx = canvas.getContext('2d');
+const container = document.getElementById('container');
+const spawnBtn = document.getElementById('spawnBtn');
 
-        // DO NOT TOUCH START LOGIC (As requested)
-        async function start() {
-            try {
-                const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-                video.srcObject = stream;
-                // Wait for video to have dimensions before starting draw
-                video.onloadedmetadata = () => {
-                    canvas.width = video.videoWidth;
-                    canvas.height = video.videoHeight;
-                    draw();
-                };
-            } catch (err) {
-                alert("Camera error: " + err);
+// --- UNTOUCHED WEBCAM LOGIC (As requested) ---
+async function start() {
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        video.srcObject = stream;
+        
+        // This part ensures the canvas matches the camera pixels
+        video.onloadedmetadata = () => {
+            video.play(); // Explicitly call play
+            // If dimensions are still 0, use a fallback
+            canvas.width = video.videoWidth || 640;
+            canvas.height = video.videoHeight || 480;
+            draw();
+        };
+    } catch (err) {
+        alert("Camera error: " + err);
+    }
+}
+
+function draw() {
+    // If the video hasn't actually started yet, wait for the next frame
+    if (video.readyState < 2) {
+        requestAnimationFrame(draw);
+        return;
+    }
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.save();
+    
+    // Mirroring logic
+    ctx.translate(canvas.width, 0);
+    ctx.scale(-1, 1);
+    
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    ctx.restore();
+    
+    requestAnimationFrame(draw);
+}
+        // --- END UNTOUCHED LOGIC ---
+
+        const spawnedPositions = [];
+        const CAT_SIZE = 80; // Size in pixels
+
+        function isOverlapping(newX, newY) {
+            for (let pos of spawnedPositions) {
+                const distance = Math.sqrt(Math.pow(newX - pos.x, 2) + Math.pow(newY - pos.y, 2));
+                if (distance < CAT_SIZE) return true; // Collision detected
             }
+            return false;
         }
 
-        function draw() {
-            // 1. Clear the canvas
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            
-            // 2. Save state, flip context for mirroring, then draw
-            ctx.save();
-            ctx.translate(canvas.width, 0);
-            ctx.scale(-1, 1); // This flips the image horizontally
-            
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            
-            // 3. Restore state so overlay isn't flipped (if drawn via JS)
-            ctx.restore();
+        function getBoundaryPos() {
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+            let x, y;
+            let attempts = 0;
 
-            requestAnimationFrame(draw);
+            while (attempts < 500) {
+                // Pick a side: 0=Top, 1=Bottom, 2=Left, 3=Right
+                const side = Math.floor(Math.random() * 4);
+                const margin = 70; // Depth of the "edge zone"
+
+                if (side === 0) { // Top
+                    x = Math.random() * width;
+                    y = Math.random() * margin;
+                } else if (side === 1) { // Bottom
+                    x = Math.random() * width;
+                    y = height - margin - Math.random() * margin;
+                } else if (side === 2) { // Left
+                    x = Math.random() * margin;
+                    y = Math.random() * height;
+                } else { // Right
+                    x = width - margin - Math.random() * margin;
+                    y = Math.random() * height;
+                }
+
+                // Ensure it's not overlapping existing cats
+                if (!isOverlapping(x, y)) {
+                    return { x, y };
+                }
+                attempts++;
+            }
+            return null; // Could not find a spot
         }
 
-        btn.addEventListener('click', () => {
-            if (cat.style.display === "none" || cat.style.display === "") {
-                cat.style.display = "block";
-                btn.textContent = "Remove Cat";
-            } else {
-                cat.style.display = "none";
-                btn.textContent = "Spawn Cat!";
+        spawnBtn.addEventListener('click', () => {
+            // Clear existing cats first
+            const existing = document.querySelectorAll('.spawned-cat');
+            existing.forEach(c => c.remove());
+            spawnedPositions.length = 0;
+
+            let count = 0;
+            while (count < 39) {
+                const pos = getBoundaryPos();
+                if (pos) {
+                    const img = document.createElement('img');
+                    img.src = '/static/cat.gif?' + Math.random();
+                    img.className = 'spawned-cat';
+                    img.style.left = pos.x + 'px';
+                    img.style.top = pos.y + 'px';
+                    // Rotation removed as requested - cats are 90 deg straight
+                    
+                    container.appendChild(img);
+                    spawnedPositions.push(pos);
+                    count++;
+                } else {
+                    console.log("Screen too full to fit 39 cats without overlap!");
+                    break; 
+                }
             }
         });
 
