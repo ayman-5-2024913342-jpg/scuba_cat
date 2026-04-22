@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Webcam Cat</title>
+    <style>
+        .video-container {
+            position: relative;
+            width: 640px;
+            height: 480px;
+            border: 5px solid #333;
+        }
+        /* The canvas with the webcam */
+        canvas {
+            position: absolute;
+            top: 0; left: 0;
+            z-index: 1;
+        }
+        /* The GIF floating on top */
+        #catOverlay {
+            position: absolute;
+            top: 50px;
+            left: 50px;
+            width: 200px;
+            z-index: 2; /* Higher than canvas */
+            display: none; /* Hidden by default */
+        }
+        video { display: none; }
+    </style>
+</head>
+<body>
+
+    <div class="video-container">
+        <canvas id="outputCanvas" width="640" height="480"></canvas>
+        <img id="catOverlay" src="/static/cat.gif">
+        <video id="webcam" autoplay playsinline></video>
+    </div>
+
+    <button id="spawnBtn" style="margin-top: 20px; padding: 10px 20px;">Spawn Cat!</button>
+
+    <script>
+        const video = document.getElementById('webcam');
+        const canvas = document.getElementById('outputCanvas');
+        const ctx = canvas.getContext('2d');
+        const btn = document.getElementById('spawnBtn');
+        const cat = document.getElementById('catOverlay');
+
+        // 1. Start Webcam
+        async function start() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+                video.srcObject = stream;
+                draw();
+            } catch (err) {
+                alert("Camera error: " + err);
+            }
+        }
+
+        // 2. Continuous Loop to draw webcam to canvas
+        function draw() {
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            requestAnimationFrame(draw);
+        }
+
+        // 3. Toggle the GIF visibility
+        btn.addEventListener('click', () => {
+            if (cat.style.display === "none" || cat.style.display === "") {
+                cat.style.display = "block";
+                btn.textContent = "Remove Cat";
+            } else {
+                cat.style.display = "none";
+                btn.textContent = "Spawn Cat!";
+            }
+        });
+
+        start();
+    </script>
+</body>
+</html>
