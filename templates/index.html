@@ -8,16 +8,18 @@
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/holistic/holistic.js"></script>
     <style>
-        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
-        .video-container { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; display: flex; flex-direction: column; }
+        .video-container { position: relative; flex-grow: 1; width: 100vw; height: 100vh; overflow: hidden; }
         canvas { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); min-width: 100%; min-height: 100%; z-index: 1; }
-        .spawned-cat { position: absolute; width: 180px; height: 180px; z-index: 2; pointer-events: none; transform: translateX(-50%); }
-        #status { position: absolute; top: 20px; left: 20px; color: #38bdf8; background: rgba(15, 23, 42, 0.8); padding: 12px; border-radius: 8px; z-index: 10; font-family: sans-serif; border: 1px solid #38bdf8; }
+        .spawned-cat { position: absolute; width: 180px; height: 180px; z-index: 2; pointer-events: none; object-fit: contain; transform: translateX(-50%); }
+        #status { position: absolute; top: 20px; left: 20px; color: #38bdf8; background: rgba(15, 23, 42, 0.8); padding: 12px 20px; border-radius: 8px; z-index: 10; font-family: sans-serif; font-weight: bold; border: 1px solid #38bdf8; }
         video { display: none; }
     </style>
 </head>
 <body>
+
     <div id="status">Loading AI Engine...</div>
+
     <div class="video-container" id="container">
         <canvas id="outputCanvas"></canvas>
         <video id="webcam" autoplay playsinline muted></video>
@@ -27,38 +29,55 @@
         const video = document.getElementById('webcam');
         const canvas = document.getElementById('outputCanvas');
         const ctx = canvas.getContext('2d');
+        const container = document.getElementById('container');
         const statusDiv = document.getElementById('status');
+        
         const catSound = new Audio('/static/cat.mp3');
         let model = null;
         let canSpawn = true;
 
         function normalize(lm) {
             const w = lm[0], mcp = lm[9];
-            const scale = Math.sqrt((mcp.x - w.x)**2 + (mcp.y - w.y)**2 + (mcp.z - w.z)**2) || 1;
-            return lm.flatMap(p => [(p.x - w.x)/scale, (p.y - w.y)/scale, (p.z - w.z)/scale]);
+            const scale = Math.sqrt((mcp.x - w.x) ** 2 + (mcp.y - w.y) ** 2 + (mcp.z - w.z) ** 2) || 1;
+            const out = [];
+            for (let i = 0; i < 21; i++) {
+                out.push((lm[i].x - w.x) / scale);
+                out.push((lm[i].y - w.y) / scale);
+                out.push((lm[i].z - w.z) / scale);
+            }
+            return out;
         }
 
-        async function loadAI() {
+        async function loadModel() {
             try {
                 model = await tf.loadLayersModel('/static/gesture-model.json');
                 statusDiv.innerText = "AI Ready! Show BOTH hands.";
-            } catch (e) { statusDiv.innerText = "Error: Check /static for .json and .bin files"; }
+            } catch (e) {
+                statusDiv.innerText = "Error: model files not found in /static";
+            }
         }
 
-        const holistic = new Holistic({locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic/${f}`});
-        holistic.setOptions({ modelComplexity: 1 });
+        const holistic = new Holistic({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic/${f}` });
+        holistic.setOptions({ modelComplexity: 1, smoothLandmarks: true });
+
         holistic.onResults(res => {
-            canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-            ctx.save(); ctx.translate(canvas.width, 0); ctx.scale(-1, 1); ctx.drawImage(res.image, 0, 0, canvas.width, canvas.height); ctx.restore();
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            ctx.save();
+            ctx.translate(canvas.width, 0);
+            ctx.scale(-1, 1);
+            ctx.drawImage(res.image, 0, 0, canvas.width, canvas.height);
+            ctx.restore();
 
             if (model && res.rightHandLandmarks && res.leftHandLandmarks) {
                 const inputData = [...normalize(res.rightHandLandmarks), ...normalize(res.leftHandLandmarks)];
                 tf.tidy(() => {
-                    const prob = model.predict(tf.tensor2d([inputData])).dataSync()[0];
-                    if (prob > 0.95 && canSpawn) {
-                        spawn();
+                    const prediction = model.predict(tf.tensor2d([inputData]));
+                    const probability = prediction.dataSync()[0];
+                    if (probability > 0.95 && canSpawn) {
+                        spawnCats();
                         canSpawn = false;
-                        setTimeout(() => canSpawn = true, 2000);
+                        setTimeout(() => { canSpawn = true; }, 1800);
                     }
                 });
             }
@@ -67,23 +86,35 @@
         async function start() {
             const stream = await navigator.mediaDevices.getUserMedia({ video: true });
             video.srcObject = stream;
-            new Camera(video, {onFrame: async () => await holistic.send({ image: video }), width: 640, height: 480}).start();
-            loadAI();
+            new Camera(video, { onFrame: async () => await holistic.send({ image: video }), width: 640, height: 480 }).start();
+            loadModel();
         }
 
-        function spawn() {
+        function spawnCats() {
             document.querySelectorAll('.spawned-cat').forEach(c => c.remove());
-            [0.25, 0.5, 0.75].forEach(perc => {
+            const width = container.clientWidth;
+            const height = container.clientHeight;
+            const xPositions = [width * 0.25, width * 0.50, width * 0.75];
+            
+            // LIFTED POSITION: This keeps the bottom of the cat away from the screen edge
+            const yPos = (height * 0.6) + 30; 
+
+            xPositions.forEach(x => {
                 const img = document.createElement('img');
                 img.src = '/static/cat.gif?' + Math.random();
                 img.className = 'spawned-cat';
-                img.style.left = (document.getElementById('container').clientWidth * perc) + 'px';
-                img.style.top = (document.getElementById('container').clientHeight - 200) + 'px';
-                document.getElementById('container').appendChild(img);
-                catSound.cloneNode().play().catch(()=>{});
+                img.style.left = x + 'px';
+                img.style.top = yPos + 'px';
+                container.appendChild(img);
+                const s = catSound.cloneNode();
+                s.play().catch(()=>{});
             });
         }
-        window.onclick = () => { catSound.play().then(() => { catSound.pause(); catSound.currentTime = 0; }); };
+
+        window.addEventListener('click', () => {
+            catSound.play().then(() => { catSound.pause(); catSound.currentTime = 0; });
+        }, { once: true });
+
         start();
     </script>
 </body>
